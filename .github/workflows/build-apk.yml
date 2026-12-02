@@ -1,0 +1,53 @@
+name: Build TouchShare APK
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Generate fresh Android scaffold
+        run: flutter create --org com.touchshare --project-name touchshare --platforms=android --no-pub build_app
+
+      - name: Apply app sources
+        run: |
+          cp app_src/pubspec.yaml build_app/pubspec.yaml
+          cp app_src/analysis_options.yaml build_app/analysis_options.yaml
+          rm -rf build_app/lib build_app/test
+          cp -r app_src/lib build_app/lib
+          cp app_src/android/AndroidManifest.xml build_app/android/app/src/main/AndroidManifest.xml
+          find build_app/android/app/src/main -name 'MainActivity.*' -delete
+          mkdir -p build_app/android/app/src/main/kotlin/com/touchshare/touchshare
+          cp app_src/android/*.kt build_app/android/app/src/main/kotlin/com/touchshare/touchshare/
+          # Wi-Fi Direct group join + MediaStore.Downloads need Android 10 (API 29)
+          sed -i -E 's/minSdk(Version)?[[:space:]=]+flutter\.minSdkVersion/minSdk = 29/' build_app/android/app/build.gradle*
+          grep -q "minSdk = 29" build_app/android/app/build.gradle* || (echo "minSdk patch failed" && exit 1)
+
+      - name: Get packages
+        working-directory: build_app
+        run: flutter pub get
+
+      - name: Build release APK
+        working-directory: build_app
+        run: flutter build apk --release
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: touchshare-apk
+          path: build_app/build/app/outputs/flutter-apk/app-release.apk
